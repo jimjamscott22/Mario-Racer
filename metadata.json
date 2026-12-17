@@ -1,0 +1,6 @@
+{
+  "name": "MarioRacer",
+  "description": "A fork of Mario Cart racing game in Three.js",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
