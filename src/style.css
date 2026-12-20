@@ -1304,3 +1304,80 @@ body {
   }
 }
 
+/* =========================================================================
+   TRANSIENT LIVE CAMERA ZOOM READOUT (CHASE & DRONE VIEWS)
+   ========================================================================= */
+.hud-zoom-indicator {
+  position: fixed;
+  top: 22px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-8px) skewX(-10deg);
+  z-index: 45;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 16px;
+  border-radius: 8px;
+  background: rgba(6, 10, 18, 0.88);
+  border: 1.5px solid rgba(0, 229, 255, 0.62);
+  box-shadow:
+    0 8px 22px rgba(0, 0, 0, 0.72),
+    0 0 14px rgba(0, 229, 255, 0.24);
+  font-family: 'Orbitron', sans-serif;
+  font-style: italic;
+  opacity: 0;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.hud-zoom-indicator.is-visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0) skewX(-10deg);
+}
+
+.hud-zoom-label {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: rgba(210, 244, 255, 0.86);
+}
+
+.hud-zoom-value {
+  font-size: 14px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  color: #00e5ff;
+  text-shadow: 0 0 10px rgba(0, 229, 255, 0.55);
+}
+
+.hud-zoom-reset-hint {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding-left: 8px;
+  border-left: 1px solid rgba(255, 255, 255, 0.22);
+  color: #ffd27d;
+}
+
+.hud-zoom-reset-hint.hidden {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .hud-zoom-indicator {
+    top: 66px;
+    padding: 5px 12px;
+    gap: 8px;
+  }
+
+  .hud-zoom-label {
+    font-size: 9.5px;
+  }
+
+  .hud-zoom-value {
+    font-size: 12.5px;
+  }
+}
+
+

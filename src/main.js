@@ -817,17 +817,122 @@ async function initApp() {
   }
 
   // -------------------------------------------------------------------------
-  // 5. CAMERA MODES (1-4, WITH 6 ALIAS -> 4) & SMOOTH CHASE / POV / DIORAMA / HELI INTERPOLATION
+  // 5. CAMERA MODES (1-4, WITH 6 ALIAS -> 4), LIVE ZOOM & SMOOTH INTERPOLATION
   // -------------------------------------------------------------------------
+  const ZOOM_STORAGE_KEY = 'deskRacer.cameraZoom.v1';
+  const ZOOM_MIN = 0.55;
+  const ZOOM_MAX = 1.55;
+  const ZOOM_DEFAULT = 1.0;
+  const ZOOM_KEY_STEP = 0.1;
+
+  function loadSavedCameraZoom() {
+    try {
+      const raw = window.localStorage.getItem(ZOOM_STORAGE_KEY);
+      if (!raw) return { 1: ZOOM_DEFAULT, 4: ZOOM_DEFAULT };
+      const parsed = JSON.parse(raw);
+      const chase = Number.isFinite(parsed?.chase)
+        ? THREE.MathUtils.clamp(parsed.chase, ZOOM_MIN, ZOOM_MAX)
+        : ZOOM_DEFAULT;
+      const drone = Number.isFinite(parsed?.drone)
+        ? THREE.MathUtils.clamp(parsed.drone, ZOOM_MIN, ZOOM_MAX)
+        : ZOOM_DEFAULT;
+      return { 1: chase, 4: drone };
+    } catch (_e) {
+      return { 1: ZOOM_DEFAULT, 4: ZOOM_DEFAULT };
+    }
+  }
+
+  function saveCameraZoom(zoomState) {
+    try {
+      window.localStorage.setItem(
+        ZOOM_STORAGE_KEY,
+        JSON.stringify({
+          chase: Number(zoomState[1].toFixed(3)),
+          drone: Number(zoomState[4].toFixed(3)),
+        })
+      );
+    } catch (_e) {
+      // Ignore storage quota or sandbox restrictions
+    }
+  }
+
+  function getZoomKeyForMode(mode) {
+    if (mode === 1) return 1;
+    if (mode === 4 || mode === 6) return 4;
+    return null;
+  }
+
+  function getTargetFovForMode(mode, zoomLevel = ZOOM_DEFAULT) {
+    if (mode === 1) {
+      const distScale = 1.0 / THREE.MathUtils.clamp(zoomLevel, ZOOM_MIN, ZOOM_MAX);
+      return THREE.MathUtils.clamp(48.0 + (distScale - 1.0) * 7.5, 42.0, 56.0);
+    }
+    if (mode === 2) return 41.5;
+    if (mode === 4 || mode === 6) {
+      const distScale = 1.0 / THREE.MathUtils.clamp(zoomLevel, ZOOM_MIN, ZOOM_MAX);
+      return THREE.MathUtils.clamp(50.0 + (distScale - 1.0) * 6.5, 44.0, 58.0);
+    }
+    return 46.0;
+  }
+
+  const cameraZoomTarget = loadSavedCameraZoom();
+  const cameraZoomCurrent = { 1: cameraZoomTarget[1], 4: cameraZoomTarget[4] };
+
+  const hudZoomIndicator = document.getElementById('hud-zoom-indicator');
+  const hudZoomLabel = document.getElementById('hud-zoom-label');
+  const hudZoomValue = document.getElementById('hud-zoom-value');
+  const hudZoomResetHint = document.getElementById('hud-zoom-reset-hint');
+  let zoomIndicatorTimer = null;
+
+  function showZoomIndicator(mode, zoomLevel) {
+    if (!hudZoomIndicator || isScreenshotMode) return;
+    const zoomKey = getZoomKeyForMode(mode);
+    if (!zoomKey) return;
+    if (hudZoomLabel) {
+      hudZoomLabel.textContent = zoomKey === 1 ? 'CHASE ZOOM' : 'DRONE ZOOM';
+    }
+    if (hudZoomValue) {
+      hudZoomValue.textContent = `${Math.round(zoomLevel * 100)}%`;
+    }
+    if (hudZoomResetHint) {
+      hudZoomResetHint.classList.toggle('hidden', Math.abs(zoomLevel - ZOOM_DEFAULT) < 0.015);
+    }
+    hudZoomIndicator.classList.add('is-visible');
+    if (zoomIndicatorTimer) {
+      clearTimeout(zoomIndicatorTimer);
+    }
+    zoomIndicatorTimer = setTimeout(() => {
+      hudZoomIndicator.classList.remove('is-visible');
+      zoomIndicatorTimer = null;
+    }, 1400);
+  }
+
+  function adjustActiveCameraZoom(deltaZoom, resetToDefault = false) {
+    const zoomKey = getZoomKeyForMode(activeCameraMode);
+    if (!zoomKey) return false;
+    const nextZoom = resetToDefault
+      ? ZOOM_DEFAULT
+      : THREE.MathUtils.clamp(
+          Math.round((cameraZoomTarget[zoomKey] + deltaZoom) * 100) / 100,
+          ZOOM_MIN,
+          ZOOM_MAX
+        );
+    cameraZoomTarget[zoomKey] = nextZoom;
+    saveCameraZoom(cameraZoomTarget);
+    showZoomIndicator(activeCameraMode, nextZoom);
+    return true;
+  }
+
   const initSt = physics.state;
+  const initChaseDistScale = 1.0 / cameraZoomCurrent[1];
   const camCurrentPos = initSt.position
     .clone()
-    .addScaledVector(initSt.tangent, -0.0154)
-    .addScaledVector(initSt.normal, 0.0074);
+    .addScaledVector(initSt.tangent, -0.0245 * initChaseDistScale)
+    .addScaledVector(initSt.normal, 0.0118 * Math.pow(initChaseDistScale, 0.92));
   const camCurrentLookAt = initSt.position
     .clone()
-    .addScaledVector(initSt.tangent, 0.024)
-    .addScaledVector(initSt.normal, 0.0030);
+    .addScaledVector(initSt.tangent, 0.032 * (0.72 + 0.28 * initChaseDistScale))
+    .addScaledVector(initSt.normal, 0.0032 * (0.75 + 0.25 * initChaseDistScale));
   const camCurrentUp = new THREE.Vector3(0, 1, 0);
   const camForward = initSt.tangent.clone();
   const _camTargetForward = new THREE.Vector3();
@@ -921,10 +1026,12 @@ async function initApp() {
       hudBrandLogo.classList.toggle('hidden', userHidLogo || mode === 8);
     }
 
+    const activeZoomKey = getZoomKeyForMode(mode);
+    const activeZoomLevel = activeZoomKey ? cameraZoomCurrent[activeZoomKey] : ZOOM_DEFAULT;
     const targetNear = mode === 3 || mode === 8 ? 0.0004 :
         mode === 1 || mode === 2                ? 0.0018 :
-                                                  0.025;
-    const targetFov = mode === 1 || mode === 2 ? 41.5 : 46;
+                                                  0.02;
+    const targetFov = getTargetFovForMode(mode, activeZoomLevel);
     if (
       Math.abs(camera.near - targetNear) > 1e-6 ||
       Math.abs(camera.fov - targetFov) > 1e-3
@@ -950,10 +1057,19 @@ async function initApp() {
     if (hudLapWidget) hudLapWidget.classList.toggle('hidden', hideRacingHud);
 
     if (mode === 4) {
-      // Mode 4: Helicopter Cam (Obstacle-Free Keyboard Heli 2 — Kart-Locked Aerial Heli in 100% obstacle-free front-upper airspace)
+      // Mode 4: Zoomed-Out Drone View (Obstacle-Free Elevated Aerial Heli with live zoom)
       orbitControls.enabled = false;
-      camCurrentPos.set(0.08, 0.255, 0.305);
-      camCurrentLookAt.copy(physics.state.position);
+      const droneDistScale = 1.0 / cameraZoomCurrent[4];
+      camCurrentLookAt.set(
+        THREE.MathUtils.lerp(-0.015, physics.state.position.x, 0.62),
+        THREE.MathUtils.lerp(0.072, physics.state.position.y + 0.01, 0.62),
+        THREE.MathUtils.lerp(-0.045, physics.state.position.z, 0.62)
+      );
+      camCurrentPos.set(
+        THREE.MathUtils.clamp(camCurrentLookAt.x + (0.08 - camCurrentLookAt.x) * droneDistScale, -0.58, 0.50),
+        THREE.MathUtils.clamp(camCurrentLookAt.y + (0.335 - camCurrentLookAt.y) * droneDistScale, 0.225, 0.68),
+        THREE.MathUtils.clamp(camCurrentLookAt.z + (0.42 - camCurrentLookAt.z) * droneDistScale, 0.275, 0.92)
+      );
       camCurrentUp.set(0, 1, 0);
       camera.up.set(0, 1, 0);
       camera.position.copy(camCurrentPos);
@@ -1018,6 +1134,25 @@ async function initApp() {
     btn.addEventListener('click', () => setCameraMode(Number(btn.dataset.cam)));
   });
 
+  // Mouse wheel live zoom for Chase View (1) and Drone View (4)
+  window.addEventListener(
+    'wheel',
+    (e) => {
+      if (!getZoomKeyForMode(activeCameraMode)) return;
+      if (e.ctrlKey || e.metaKey) return;
+      if (e.target && typeof e.target.closest === 'function' && e.target.closest('.welcome-dialog-card')) {
+        return;
+      }
+      if (Math.abs(e.deltaY) < 0.5) return;
+      e.preventDefault();
+      // Scroll down (deltaY > 0) zooms out (wider track); scroll up (deltaY < 0) zooms in closer
+      const clampedDelta = THREE.MathUtils.clamp(e.deltaY, -120, 120);
+      const step = -(clampedDelta / 120) * 0.09;
+      adjustActiveCameraZoom(step, false);
+    },
+    { passive: false }
+  );
+
   const heldNonDigitKeys = new Set();
   let lastNonDigitKeyTime = 0;
 
@@ -1031,6 +1166,25 @@ async function initApp() {
 
   window.addEventListener('keydown', (e) => {
     if (e.target && ['INPUT', 'TEXTAREA'].includes(e.target.tagName) && !e.target.readOnly) return;
+
+    // Live zoom keyboard shortcuts (+ / = zoom in, - zoom out, 0 reset) for Chase & Drone views
+    if (!e.metaKey && !e.ctrlKey && !e.altKey && getZoomKeyForMode(activeCameraMode)) {
+      if (e.code === 'Equal' || e.code === 'NumpadAdd' || e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        adjustActiveCameraZoom(ZOOM_KEY_STEP, false);
+        return;
+      }
+      if (e.code === 'Minus' || e.code === 'NumpadSubtract' || e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        adjustActiveCameraZoom(-ZOOM_KEY_STEP, false);
+        return;
+      }
+      if (e.code === 'Digit0' || e.code === 'Numpad0') {
+        e.preventDefault();
+        adjustActiveCameraZoom(0, true);
+        return;
+      }
+    }
 
     const isDigitKey = /^(Digit|Numpad)[1-9]$/.test(e.code);
     if (!isDigitKey) {
@@ -1087,6 +1241,22 @@ async function initApp() {
   });
 
   function updateCamera(dt, elapsedTime, st) {
+    // Smoothly damp active live zoom and sync camera FOV for Chase (1) and Drone (4/6) views
+    const activeZoomKey = getZoomKeyForMode(activeCameraMode);
+    if (activeZoomKey) {
+      const zoomAlpha = isScreenshotMode ? 1.0 : 1.0 - Math.exp(-dt * 10.0);
+      cameraZoomCurrent[activeZoomKey] = THREE.MathUtils.lerp(
+        cameraZoomCurrent[activeZoomKey],
+        cameraZoomTarget[activeZoomKey],
+        zoomAlpha
+      );
+      const desiredFov = getTargetFovForMode(activeCameraMode, cameraZoomCurrent[activeZoomKey]);
+      if (Math.abs(camera.fov - desiredFov) > 0.01) {
+        camera.fov = desiredFov;
+        camera.updateProjectionMatrix();
+      }
+    }
+
     if (
       activeCameraMode === 3 ||
       activeCameraMode === 5 ||
@@ -1109,37 +1279,50 @@ async function initApp() {
     }
 
     if (activeCameraMode === 4 || activeCameraMode === 6) {
-      // Mode 4 (and alias 6): Smooth Keyboard Helicopter Cam 2 —
-      // 1) NEVER loses sight of the car (keeps camera Z >= 0.268m strictly in front of the frontmost
-      //    track straightaway Z = 0.255m so the kart never passes behind/under the lens, and locks
-      //    lookAt 78% onto st.position so the kart stays centered inside the frame on every turn).
-      // 2) NEVER collides with objects (flies inside the 100% obstacle-free front-upper airspace
-      //    X in [-0.26m, +0.24m], Y in [0.248m, 0.285m], Z in [+0.268m, +0.360m], high above the
-      //    keyboard/mousepad/cat and well in front of the LG monitor and mic stand).
+      // Mode 4 (and alias 6): Zoomed-Out Drone View —
+      // Moderate pullback & elevated perspective for wider track visibility, with live zoom
+      // clamped safely inside the obstacle-free front-upper bedroom airspace.
+      const droneDistScale = 1.0 / cameraZoomCurrent[4];
       const heliAngle = elapsedTime * 0.34;
-      const desiredX = THREE.MathUtils.clamp(
-        -0.04 + st.position.x * 0.38 + Math.cos(heliAngle) * 0.13,
-        -0.26,
-        0.24
+      const lookBlend = THREE.MathUtils.clamp(0.62 - (droneDistScale - 1.0) * 0.14, 0.44, 0.78);
+
+      _camDesiredLook.set(
+        THREE.MathUtils.lerp(-0.015, st.position.x, lookBlend),
+        THREE.MathUtils.lerp(0.072, st.position.y + 0.01, lookBlend),
+        THREE.MathUtils.lerp(-0.045, st.position.z, lookBlend)
       );
-      const desiredY =
-        0.252 +
-        Math.sin(heliAngle * 2.0) * 0.011 +
+
+      const baseX = THREE.MathUtils.clamp(
+        -0.04 + st.position.x * 0.34 + Math.cos(heliAngle) * 0.16,
+        -0.32,
+        0.30
+      );
+      const baseY =
+        0.335 +
+        Math.sin(heliAngle * 2.0) * 0.013 +
         Math.max(0.0, st.position.y - 0.065) * 0.35;
+      const baseZ = THREE.MathUtils.clamp(
+        Math.max(0.365, st.position.z + 0.215) + Math.sin(heliAngle) * 0.048,
+        0.365,
+        0.495
+      );
+
+      const desiredX = THREE.MathUtils.clamp(
+        _camDesiredLook.x + (baseX - _camDesiredLook.x) * droneDistScale,
+        -0.58,
+        0.50
+      );
+      const desiredY = THREE.MathUtils.clamp(
+        _camDesiredLook.y + (baseY - _camDesiredLook.y) * droneDistScale,
+        0.225,
+        0.68
+      );
       const desiredZ = THREE.MathUtils.clamp(
-        Math.max(0.268, st.position.z + 0.135) + Math.sin(heliAngle) * 0.038,
-        0.268,
-        0.360
+        _camDesiredLook.z + (baseZ - _camDesiredLook.z) * droneDistScale,
+        0.275,
+        0.92
       );
       _camDesiredPos.set(desiredX, desiredY, desiredZ);
-
-      // Lock lookAt 78% onto the kart's live 3D position so we never lose sight of the car
-      // at the far left (books/lamp) or far right (cat helix) extremes of the track
-      _camDesiredLook.set(
-        THREE.MathUtils.lerp(-0.015, st.position.x, 0.78),
-        THREE.MathUtils.lerp(0.072, st.position.y + 0.01, 0.78),
-        THREE.MathUtils.lerp(-0.045, st.position.z, 0.78)
-      );
 
       const smoothPos = isScreenshotMode ? 1.0 : 1.0 - Math.exp(-dt * 6.5);
       const smoothLook = isScreenshotMode ? 1.0 : 1.0 - Math.exp(-dt * 9.5);
@@ -1212,12 +1395,18 @@ async function initApp() {
     }
 
     if (activeCameraMode === 1) {
-      // 1:150 N-Scale Low Chase Cam (0.38x kart scale, slightly less zoomed in at 15.4mm behind, 7.4mm above,
-      // looking 24mm ahead and 3.0mm up with 41.5° FOV)
+      // Zoomed-Out 1:150 N-Scale Chase Cam (default 100%: 24.5mm behind, 11.8mm above,
+      // looking 32mm ahead with 48° FOV, smoothly scaled by live wheel / +/- zoom)
+      const chaseDistScale = 1.0 / cameraZoomCurrent[1];
+      const backDist = 0.0245 * chaseDistScale;
+      const upDist = 0.0118 * Math.pow(chaseDistScale, 0.92);
+      const lookAhead = 0.032 * (0.72 + 0.28 * chaseDistScale);
+      const lookUp = 0.0032 * (0.75 + 0.25 * chaseDistScale);
+
       _camDesiredPos
         .copy(st.position)
-        .addScaledVector(camForward, -0.0154)
-        .addScaledVector(st.normal, 0.0074 + st.hopHeight * 0.38);
+        .addScaledVector(camForward, -backDist)
+        .addScaledVector(st.normal, upDist + st.hopHeight * 0.38);
       if (shakeRight !== 0.0 || shakeUp !== 0.0) {
         _camDesiredPos
           .addScaledVector(st.right, shakeRight)
@@ -1226,8 +1415,8 @@ async function initApp() {
 
       _camDesiredLook
         .copy(st.position)
-        .addScaledVector(camForward, 0.024)
-        .addScaledVector(st.normal, 0.0030 + st.hopHeight * 0.22);
+        .addScaledVector(camForward, lookAhead)
+        .addScaledVector(st.normal, lookUp + st.hopHeight * 0.22);
 
       const smoothUp = isScreenshotMode ? 1.0 : 1.0 - Math.exp(-dt * 16.0);
       _camBlendedUp

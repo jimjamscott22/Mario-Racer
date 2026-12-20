@@ -4,6 +4,16 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Desk Racer</title>
+    <meta
+      name="description"
+      content="A 3D micro-scale desktop roller-coaster kart racing game built with Three.js and Rapier physics."
+    />
+    <meta property="og:title" content="Desk Racer" />
+    <meta
+      property="og:description"
+      content="A 3D micro-scale desktop roller-coaster kart racing game built with Three.js and Rapier physics."
+    />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -74,6 +84,13 @@
         </div>
       </header>
 
+      <!-- Transient Live Camera Zoom Indicator (Auto-fades when zooming in Chase / Drone views) -->
+      <div id="hud-zoom-indicator" class="hud-zoom-indicator" aria-live="polite" aria-atomic="true">
+        <span id="hud-zoom-label" class="hud-zoom-label">CHASE ZOOM</span>
+        <span id="hud-zoom-value" class="hud-zoom-value">100%</span>
+        <span id="hud-zoom-reset-hint" class="hud-zoom-reset-hint hidden">0 RESET</span>
+      </div>
+
       <!-- Welcome & Controls Dialog (Shown on Launch & When Clicking "Desk Racer") -->
       <div id="welcome-dialog-overlay" class="welcome-dialog-overlay">
         <div class="welcome-dialog-card" role="dialog" aria-labelledby="welcome-title">
@@ -103,6 +120,13 @@
                     <kbd class="welcome-key">S</kbd>
                   </div>
                   <span>BRAKE</span>
+                </div>
+                <div class="control-key-row">
+                  <div class="control-kbd-pair">
+                    <kbd class="welcome-key welcome-key-cyan">-</kbd>
+                    <kbd class="welcome-key welcome-key-cyan">+</kbd>
+                  </div>
+                  <span>ZOOM / SCROLL</span>
                 </div>
               </div>
             </div>
